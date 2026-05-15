@@ -51,9 +51,14 @@ inline void api_status() {
     StaticJsonDocument<1024> doc;
     doc["version"]   = FIRMWARE_VERSION;
     doc["uptime_ms"] = millis();
-    doc["state"]     = (g_controller_ptr->state() == WateringState::WATERING) ? "WATERING" : "IDLE";
+    {
+        WateringState st = g_controller_ptr->state();
+        doc["state"] = (st == WateringState::WATERING)   ? "WATERING"
+                     : (st == WateringState::EXERCISING) ? "EXERCISING"
+                                                         : "IDLE";
+        doc["pump"]  = (st == WateringState::WATERING || st == WateringState::EXERCISING);
+    }
     doc["halted"]    = g_controller_ptr->halted();
-    doc["pump"]      = (g_controller_ptr->state() == WateringState::WATERING);
 
     auto ovf = doc.createNestedObject("overflow");
     ovf["detected"]       = g_controller_ptr->overflowLatched();
@@ -77,6 +82,10 @@ inline void api_status() {
     sched["last_run_unix"]          = (int64_t)g_controller_ptr->lastRunUnix();
     sched["next_run_unix"]          = (int64_t)g_controller_ptr->nextRunUnix();
     sched["consecutive_skips_wet"]  = g_controller_ptr->consecutiveSkipsWet();
+
+    auto exercise = doc.createNestedObject("exercise");
+    exercise["last_unix"] = (int64_t)g_controller_ptr->lastExerciseUnix();
+    exercise["next_unix"] = (int64_t)g_controller_ptr->nextExerciseUnix();
 
     String out;
     serializeJson(doc, out);

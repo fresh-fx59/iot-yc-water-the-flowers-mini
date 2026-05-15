@@ -178,6 +178,141 @@ static void test_watchdog_fires_when_motor_stuck() {
     TEST_ASSERT_EQUAL_INT((int)WateringEvent::WatchdogTripped, (int)ev);
 }
 
+// ---------------------------------------------------------------------------
+// Anti-stick exercise pulse (v1.2.8) — daily 2s motor pulse to keep the pump
+// from seizing. Runs as a third state EXERCISING in the same SM.
+// ---------------------------------------------------------------------------
+
+static void test_request_exercise_from_idle_starts_motor() {
+    FakeHal hal;
+    WateringController c(hal, makeSettings());
+    auto ev = c.requestExercise();
+    TEST_ASSERT_EQUAL_INT((int)WateringEvent::ExerciseStarted, (int)ev);
+    TEST_ASSERT_EQUAL_INT((int)WateringState::EXERCISING, (int)c.state());
+    TEST_ASSERT_TRUE(hal.motor);
+}
+
+static void test_request_exercise_rejected_when_watering() {
+    FakeHal hal;
+    WateringController c(hal, makeSettings());
+    hal.soil_reads.push(2500);
+    c.requestManual();   // -> WATERING
+    auto ev = c.requestExercise();
+    TEST_ASSERT_EQUAL_INT((int)WateringEvent::Rejected, (int)ev);
+    TEST_ASSERT_EQUAL_INT((int)WateringState::WATERING, (int)c.state());
+}
+
+static void test_request_exercise_rejected_when_overflow_latched() {
+    FakeHal hal;
+    WateringController c(hal, makeSettings());
+    c.setOverflowLatched(true);
+    auto ev = c.requestExercise();
+    TEST_ASSERT_EQUAL_INT((int)WateringEvent::Rejected, (int)ev);
+    TEST_ASSERT_FALSE(hal.motor);
+}
+
+static void test_request_exercise_rejected_when_halted() {
+    FakeHal hal;
+    WateringController c(hal, makeSettings());
+    c.halt();
+    auto ev = c.requestExercise();
+    TEST_ASSERT_EQUAL_INT((int)WateringEvent::Rejected, (int)ev);
+    TEST_ASSERT_FALSE(hal.motor);
+}
+
+static void test_tick_during_exercise_under_cap_returns_none() {
+    FakeHal hal;
+    WateringController c(hal, makeSettings());
+    c.requestExercise();
+    hal.millis_now = 1000;   // 1s in, cap is 2s
+    auto ev = c.tick();
+    TEST_ASSERT_EQUAL_INT((int)WateringEvent::None, (int)ev);
+    TEST_ASSERT_TRUE(hal.motor);
+    TEST_ASSERT_EQUAL_INT((int)WateringState::EXERCISING, (int)c.state());
+}
+
+static void test_tick_during_exercise_over_cap_completes() {
+    FakeHal hal;
+    WateringController c(hal, makeSettings());
+    hal.unix_now = 1700000000;
+    time_t last_exercise_before = c.lastExerciseUnix();
+    c.requestExercise();
+    hal.millis_now = 2500;   // past 2s cap
+    auto ev = c.tick();
+    TEST_ASSERT_EQUAL_INT((int)WateringEvent::ExerciseCompleted, (int)ev);
+    TEST_ASSERT_FALSE(hal.motor);
+    TEST_ASSERT_EQUAL_INT((int)WateringState::IDLE, (int)c.state());
+    TEST_ASSERT_NOT_EQUAL(last_exercise_before, c.lastExerciseUnix());
+    TEST_ASSERT_EQUAL_INT64((time_t)1700000000, c.lastExerciseUnix());
+}
+
+static void test_watchdog_during_exercise_fires_when_stuck() {
+    FakeHal hal;
+    WateringController c(hal, makeSettings());
+    c.requestExercise();
+    hal.millis_now += 2000 + 5000 + 100;  // duration + margin + slack
+    auto ev = c.watchdogCheck();
+    TEST_ASSERT_EQUAL_INT((int)WateringEvent::WatchdogTripped, (int)ev);
+    TEST_ASSERT_FALSE(hal.motor);
+    TEST_ASSERT_EQUAL_INT((int)WateringState::IDLE, (int)c.state());
+}
+
+static void test_overflow_during_exercise_does_not_advance_last_exercise() {
+    FakeHal hal;
+    WateringController c(hal, makeSettings());
+    hal.unix_now = 1700000000;
+    c.setLastExerciseUnix(1699000000);  // some prior value
+    time_t before = c.lastExerciseUnix();
+    c.requestExercise();
+    auto ev = c.onOverflowTrip();
+    TEST_ASSERT_EQUAL_INT((int)WateringEvent::OverflowTripped, (int)ev);
+    TEST_ASSERT_FALSE(hal.motor);
+    TEST_ASSERT_TRUE(c.overflowLatched());
+    TEST_ASSERT_EQUAL_INT64(before, c.lastExerciseUnix());
+}
+
+static void test_abort_during_exercise_does_not_advance_last_exercise() {
+    FakeHal hal;
+    WateringController c(hal, makeSettings());
+    hal.unix_now = 1700000000;
+    c.setLastExerciseUnix(1699000000);
+    time_t before = c.lastExerciseUnix();
+    c.requestExercise();
+    auto ev = c.abort();
+    TEST_ASSERT_EQUAL_INT((int)WateringEvent::Aborted, (int)ev);
+    TEST_ASSERT_FALSE(hal.motor);
+    TEST_ASSERT_EQUAL_INT((int)WateringState::IDLE, (int)c.state());
+    TEST_ASSERT_EQUAL_INT64(before, c.lastExerciseUnix());
+}
+
+static void test_request_manual_rejected_during_exercise() {
+    FakeHal hal;
+    WateringController c(hal, makeSettings());
+    c.requestExercise();
+    hal.soil_reads.push(2500);
+    auto ev = c.requestManual();
+    TEST_ASSERT_EQUAL_INT((int)WateringEvent::Rejected, (int)ev);
+    TEST_ASSERT_EQUAL_INT((int)WateringState::EXERCISING, (int)c.state());
+}
+
+static void test_request_scheduled_rejected_during_exercise() {
+    FakeHal hal;
+    WateringController c(hal, makeSettings());
+    c.requestExercise();
+    hal.soil_reads.push(2500);
+    auto ev = c.requestScheduled();
+    TEST_ASSERT_EQUAL_INT((int)WateringEvent::Rejected, (int)ev);
+    TEST_ASSERT_EQUAL_INT((int)WateringState::EXERCISING, (int)c.state());
+}
+
+static void test_next_exercise_unix_accessor_round_trip() {
+    FakeHal hal;
+    WateringController c(hal, makeSettings());
+    TEST_ASSERT_EQUAL_INT64(0, c.nextExerciseUnix());
+    c.setNextExerciseUnix(1714723200);
+    TEST_ASSERT_EQUAL_INT64(1714723200, c.nextExerciseUnix());
+}
+
 void register_watering_controller_tests() {
     RUN_TEST(test_startup_idle_motor_off);
     RUN_TEST(test_manual_request_from_idle_dry);
@@ -191,4 +326,16 @@ void register_watering_controller_tests() {
     RUN_TEST(test_consecutive_skips_wet_stays_zero);
     RUN_TEST(test_halt_blocks_scheduled);
     RUN_TEST(test_watchdog_fires_when_motor_stuck);
+    RUN_TEST(test_request_exercise_from_idle_starts_motor);
+    RUN_TEST(test_request_exercise_rejected_when_watering);
+    RUN_TEST(test_request_exercise_rejected_when_overflow_latched);
+    RUN_TEST(test_request_exercise_rejected_when_halted);
+    RUN_TEST(test_tick_during_exercise_under_cap_returns_none);
+    RUN_TEST(test_tick_during_exercise_over_cap_completes);
+    RUN_TEST(test_watchdog_during_exercise_fires_when_stuck);
+    RUN_TEST(test_overflow_during_exercise_does_not_advance_last_exercise);
+    RUN_TEST(test_abort_during_exercise_does_not_advance_last_exercise);
+    RUN_TEST(test_request_manual_rejected_during_exercise);
+    RUN_TEST(test_request_scheduled_rejected_during_exercise);
+    RUN_TEST(test_next_exercise_unix_accessor_round_trip);
 }

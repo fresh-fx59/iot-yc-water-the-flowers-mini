@@ -162,6 +162,7 @@ bool persistState() {
         g_controller_ptr->nextRunUnix(),
         g_controller_ptr->overflowLatched(),
         g_controller_ptr->consecutiveSkipsWet(),
+        g_controller_ptr->lastExerciseUnix(),
     };
     return PersistedState::save(s);
 }
@@ -179,6 +180,20 @@ void recomputeNextRun() {
         g_settings.schedule_hour,
         g_settings.schedule_minute);
     g_controller_ptr->setNextRunUnix(next);
+}
+
+// Recompute next_exercise_unix for tomorrow's 08:00 UTC slot. Reuses the
+// watering scheduler with interval_days=1. Called after every fire/skip
+// decision so the loop never re-evaluates the same exercise window twice.
+void recomputeNextExercise() {
+    if (!g_controller_ptr) return;
+    time_t now = DS3231RTC::getTime();
+    // Anchor on `now` (not last_exercise_unix) so a freshly-fired pulse
+    // schedules to tomorrow regardless of when last_exercise was — which
+    // matters when the device boots fresh with last_exercise_unix=0.
+    time_t next = Scheduler::computeNextRun(
+        now, now, 1, ANTI_STICK_HOUR_UTC, ANTI_STICK_MINUTE_UTC);
+    g_controller_ptr->setNextExerciseUnix(next);
 }
 
 // ---------------------------------------------------------------------------
@@ -246,6 +261,20 @@ static void handleEvent(WateringEvent ev) {
     case WateringEvent::Aborted:
         MetricsPusher::logInfo("watering aborted by user");
         queueTelegramNotification(TelegramNotifier::formatWateringAborted());
+        persistState();
+        break;
+
+    case WateringEvent::ExerciseStarted:
+        MetricsPusher::logInfo("anti-stick pulse start");
+        queueTelegramNotification(TelegramNotifier::formatExerciseStarted());
+        break;
+
+    case WateringEvent::ExerciseCompleted:
+        // next_exercise_unix was already advanced inside loop() at fire-time
+        // (single source of truth). Here we only persist last_exercise_unix
+        // (which the controller advanced inside tick()).
+        MetricsPusher::logInfo("anti-stick pulse complete");
+        queueTelegramNotification(TelegramNotifier::formatExerciseCompleted());
         persistState();
         break;
 
@@ -404,9 +433,11 @@ void setup() {
     controller.setLastRunUnix(ps.last_run_unix);
     controller.setOverflowLatched(ps.overflow_latched);
     controller.setConsecutiveSkipsWet(ps.consecutive_skips_wet);
+    controller.setLastExerciseUnix(ps.last_exercise_unix);
     g_overflow.setLatched(ps.overflow_latched);
 
     recomputeNextRun();
+    recomputeNextExercise();
 
     // ----- Telegram long-poll cursor (persisted) -----
     // Load offset from NVS. If absent (fresh firmware or first ever boot),
@@ -484,8 +515,36 @@ void loop() {
                 recomputeNextRun();
                 persistState();
             }
+
+            // ---- 3b. Anti-stick exercise check (independent schedule) ----
+            // Only fires when still IDLE after the watering scheduler decision
+            // above. If the watering branch transitioned us to WATERING, the
+            // controller's state() check skips this branch on this iteration;
+            // the next IDLE tick after watering completes will re-evaluate
+            // and skip silently because last_run_unix is now within 24h.
+            if (g_controller_ptr->state() == WateringState::IDLE) {
+                Scheduler::Decision ex_decision = Scheduler::shouldFireNow(
+                    now, g_controller_ptr->nextExerciseUnix(), SCHEDULE_GRACE_MS);
+                if (ex_decision == Scheduler::Decision::FIRE) {
+                    bool recently_watered =
+                        g_controller_ptr->lastRunUnix() > Scheduler::LAST_RUN_UNIX_SANITY_FLOOR
+                        && (now - g_controller_ptr->lastRunUnix())
+                           < ANTI_STICK_SKIP_IF_RAN_WITHIN_SEC;
+                    if (!recently_watered) {
+                        handleEvent(g_controller_ptr->requestExercise());
+                    }
+                    // Always advance — fired or skipped — so the same window
+                    // doesn't re-evaluate every 10ms loop until tomorrow.
+                    recomputeNextExercise();
+                    persistState();
+                } else if (ex_decision == Scheduler::Decision::SKIP_RECOMPUTE) {
+                    // Boot-after-outage path: silently catch up.
+                    recomputeNextExercise();
+                    persistState();
+                }
+            }
         } else {
-            // WATERING: per-loop sensor poll + timeout check.
+            // WATERING or EXERCISING: per-loop tick handles either.
             handleEvent(g_controller_ptr->tick());
         }
     }

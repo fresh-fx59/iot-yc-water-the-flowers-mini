@@ -581,6 +581,16 @@ public:
         return String("Overflow latch cleared.");
     }
 
+    static String formatExerciseStarted() {
+        return String("Anti-stick pulse: motor running for ") +
+               String((unsigned long)(ANTI_STICK_DURATION_MS / 1000UL)) + "s.";
+    }
+
+    static String formatExerciseCompleted() {
+        return String("Anti-stick pulse complete (") +
+               String((unsigned long)(ANTI_STICK_DURATION_MS / 1000UL)) + "s).";
+    }
+
     static String formatBootBanner(const String& version, const String& ip) {
         return String("mini v") + version + " online - IP " + ip + ".";
     }

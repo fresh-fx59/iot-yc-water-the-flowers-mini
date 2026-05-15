@@ -4,7 +4,7 @@
 #include <Arduino.h>
 #include <secret.h>
 
-#define FIRMWARE_VERSION "1.2.7"
+#define FIRMWARE_VERSION "1.2.8"
 
 // GPIO (TODO: confirm against YD-ESP32-23 v1.3 silkscreen before flashing)
 #define MOTOR_RELAY_PIN          5
@@ -50,6 +50,15 @@ static const unsigned long OVERFLOW_POLL_INTERVAL_MS       = 50;
 
 // Safety
 static const unsigned long GLOBAL_WATCHDOG_MARGIN_MS = 5000UL;
+
+// Anti-stick exercise pulse — daily 2s motor pulse to keep the pump from
+// seizing when the regular schedule leaves it idle for many days.
+// Fires at HH:MM UTC every day, but skipped if the regular watering cycle
+// already ran the motor within ANTI_STICK_SKIP_IF_RAN_WITHIN_SEC.
+static const int           ANTI_STICK_HOUR_UTC               = 8;
+static const int           ANTI_STICK_MINUTE_UTC             = 0;
+static const uint32_t      ANTI_STICK_DURATION_MS            = 2000UL;
+static const time_t        ANTI_STICK_SKIP_IF_RAN_WITHIN_SEC = 24 * 3600;
 
 // Skip-wet escalation
 static const int CONSECUTIVE_SKIPS_WET_ALERT_THRESHOLD = 2;

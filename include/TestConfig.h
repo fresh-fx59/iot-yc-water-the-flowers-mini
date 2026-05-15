@@ -23,5 +23,9 @@ static const int CONSECUTIVE_SKIPS_WET_ALERT_THRESHOLD = 2;
 
 static const unsigned long GLOBAL_WATCHDOG_MARGIN_MS = 5000UL;
 
+static const int      ANTI_STICK_HOUR_UTC               = 8;
+static const int      ANTI_STICK_MINUTE_UTC             = 0;
+static const uint32_t ANTI_STICK_DURATION_MS            = 2000UL;
+
 #endif
 #endif

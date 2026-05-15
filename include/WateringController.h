@@ -22,7 +22,7 @@ struct PortMuxStub {};
 #define MINI_PORT_EXIT(mux_ref)  portEXIT_CRITICAL(&(mux_ref))
 #endif
 
-enum class WateringState { IDLE, WATERING };
+enum class WateringState { IDLE, WATERING, EXERCISING };
 
 enum class WateringEvent {
     None,                  // No state transition; orchestrator should not log/notify.
@@ -41,7 +41,10 @@ enum class WateringEvent {
     OverflowTripped,
     Rejected,
     WatchdogTripped,
-    Aborted,               // /stop or POST /api/stop while WATERING.
+    Aborted,               // /stop or POST /api/stop while WATERING / EXERCISING.
+    ExerciseStarted,       // v1.2.8+: anti-stick pulse entered EXERCISING.
+    ExerciseCompleted,     // v1.2.8+: anti-stick pulse hit ANTI_STICK_DURATION_MS.
+                           // Advances last_exercise_unix.
 };
 
 struct WateringHal {
@@ -72,6 +75,10 @@ public:
     void   setLastRunUnix(time_t t) { last_run_unix_ = t; }
     time_t nextRunUnix() const { return next_run_unix_; }
     void   setNextRunUnix(time_t t) { next_run_unix_ = t; }
+    time_t lastExerciseUnix() const { return last_exercise_unix_; }
+    void   setLastExerciseUnix(time_t t) { last_exercise_unix_ = t; }
+    time_t nextExerciseUnix() const { return next_exercise_unix_; }
+    void   setNextExerciseUnix(time_t t) { next_exercise_unix_ = t; }
     // Settings is mutated from Core 0 (Telegram /set_*, /api/settings POST,
     // /api/calibrate). Core 1 reads settings_ inside tick()/requestScheduled().
     // Without the lock, Core 1 can observe a half-written struct (28 bytes,
@@ -97,7 +104,7 @@ public:
     // We still consume one soil sample so the HAL call pattern matches
     // requestScheduled (keeps tests in lockstep).
     WateringEvent requestManual() {
-        if (state_ == WateringState::WATERING) return WateringEvent::Rejected;
+        if (state_ != WateringState::IDLE) return WateringEvent::Rejected;
         if (overflow_latched_) return WateringEvent::Rejected;
         if (halted_) return WateringEvent::Rejected;
         (void)hal_.readSoilRaw();  // monitoring-only; not a decision input
@@ -106,7 +113,7 @@ public:
 
     // Schedule trigger. v1.2.3+: pumps unconditionally (sensor monitoring-only).
     WateringEvent requestScheduled() {
-        if (state_ == WateringState::WATERING) return WateringEvent::Rejected;
+        if (state_ != WateringState::IDLE) return WateringEvent::Rejected;
         if (overflow_latched_) return WateringEvent::Rejected;
         if (halted_) return WateringEvent::Rejected;
         (void)hal_.readSoilRaw();  // monitoring-only; not a decision input
@@ -114,20 +121,45 @@ public:
         return enterWatering();
     }
 
-    // Per-loop check while WATERING.
-    // Only exits the WATERING state when the runtime cap is reached
-    // (CompletedWet) or via external signals (overflow / /stop / watchdog).
-    // The soil sample inside the tick is intentionally retained for HAL
-    // call-pattern symmetry but is NOT a decision input.
+    // Anti-stick exercise pulse (v1.2.8+). Fired once daily at 08:00 UTC
+    // by the Core 1 loop when no regular cycle has run in the last ~24h.
+    // Pure motor pulse — does NOT consume a soil sample (decoupled from
+    // watering/scheduling logic).
+    WateringEvent requestExercise() {
+        if (state_ != WateringState::IDLE) return WateringEvent::Rejected;
+        if (overflow_latched_) return WateringEvent::Rejected;
+        if (halted_) return WateringEvent::Rejected;
+        state_ = WateringState::EXERCISING;
+        motor_start_ms_ = hal_.millisNow();
+        hal_.motorOn();
+        return WateringEvent::ExerciseStarted;
+    }
+
+    // Per-loop check while WATERING or EXERCISING.
+    // WATERING: exits at runtime cap (CompletedWet) or via external signals
+    //           (overflow / /stop / watchdog). Soil sample retained for HAL
+    //           call-pattern symmetry but is NOT a decision input.
+    // EXERCISING: exits at ANTI_STICK_DURATION_MS (ExerciseCompleted). No
+    //             soil sample — exercise is decoupled from sensor state.
     WateringEvent tick() {
-        if (state_ != WateringState::WATERING) return WateringEvent::None;
-        Settings cfg = settingsSnapshot();
-        unsigned long now = hal_.millisNow();
-        unsigned long max_ms = (unsigned long)cfg.max_runtime_sec * 1000UL;
-        (void)hal_.readSoilRaw();  // monitoring-only
-        if ((now - motor_start_ms_) > max_ms) {
-            last_run_unix_ = hal_.unixNow();
-            return exitToIdle(WateringEvent::CompletedWet);
+        if (state_ == WateringState::WATERING) {
+            Settings cfg = settingsSnapshot();
+            unsigned long now = hal_.millisNow();
+            unsigned long max_ms = (unsigned long)cfg.max_runtime_sec * 1000UL;
+            (void)hal_.readSoilRaw();  // monitoring-only
+            if ((now - motor_start_ms_) > max_ms) {
+                last_run_unix_ = hal_.unixNow();
+                return exitToIdle(WateringEvent::CompletedWet);
+            }
+            return WateringEvent::None;
+        }
+        if (state_ == WateringState::EXERCISING) {
+            unsigned long now = hal_.millisNow();
+            if ((now - motor_start_ms_) > ANTI_STICK_DURATION_MS) {
+                last_exercise_unix_ = hal_.unixNow();
+                return exitToIdle(WateringEvent::ExerciseCompleted);
+            }
+            return WateringEvent::None;
         }
         return WateringEvent::None;
     }
@@ -135,30 +167,49 @@ public:
     // Called by orchestrator when OverflowSensor latch flips.
     WateringEvent onOverflowTrip() {
         overflow_latched_ = true;
-        if (state_ == WateringState::WATERING) {
+        if (state_ == WateringState::WATERING ||
+            state_ == WateringState::EXERCISING) {
             return exitToIdleNoLastRunUpdate(WateringEvent::OverflowTripped);
         }
         return WateringEvent::OverflowTripped;
     }
 
     // Independent of SM. Caller invokes every Core 1 loop.
+    // Both WATERING and EXERCISING use a duration + GLOBAL_WATCHDOG_MARGIN_MS
+    // ceiling; an overrun forces motor OFF and returns WatchdogTripped (the
+    // orchestrator then triggers ESP.restart()).
     WateringEvent watchdogCheck() {
-        if (state_ != WateringState::WATERING) return WateringEvent::None;
-        Settings cfg = settingsSnapshot();
-        unsigned long now = hal_.millisNow();
-        unsigned long limit = (unsigned long)cfg.max_runtime_sec * 1000UL
-                              + GLOBAL_WATCHDOG_MARGIN_MS;
-        if ((now - motor_start_ms_) > limit) {
-            hal_.motorOff();
-            state_ = WateringState::IDLE;
-            return WateringEvent::WatchdogTripped;
+        if (state_ == WateringState::WATERING) {
+            Settings cfg = settingsSnapshot();
+            unsigned long now = hal_.millisNow();
+            unsigned long limit = (unsigned long)cfg.max_runtime_sec * 1000UL
+                                  + GLOBAL_WATCHDOG_MARGIN_MS;
+            if ((now - motor_start_ms_) > limit) {
+                hal_.motorOff();
+                state_ = WateringState::IDLE;
+                return WateringEvent::WatchdogTripped;
+            }
+            return WateringEvent::None;
+        }
+        if (state_ == WateringState::EXERCISING) {
+            unsigned long now = hal_.millisNow();
+            unsigned long limit = (unsigned long)ANTI_STICK_DURATION_MS
+                                  + GLOBAL_WATCHDOG_MARGIN_MS;
+            if ((now - motor_start_ms_) > limit) {
+                hal_.motorOff();
+                state_ = WateringState::IDLE;
+                return WateringEvent::WatchdogTripped;
+            }
+            return WateringEvent::None;
         }
         return WateringEvent::None;
     }
 
-    // /stop command — abort cycle without advancing last_run_unix.
+    // /stop command — abort cycle without advancing last_run_unix or
+    // last_exercise_unix. Works for both WATERING and EXERCISING.
     WateringEvent abort() {
-        if (state_ == WateringState::WATERING) {
+        if (state_ == WateringState::WATERING ||
+            state_ == WateringState::EXERCISING) {
             return exitToIdleNoLastRunUpdate(WateringEvent::Aborted);
         }
         return WateringEvent::Rejected;
@@ -191,6 +242,8 @@ private:
     int           consecutive_skips_wet_ = 0;
     time_t        last_run_unix_ = 0;
     time_t        next_run_unix_ = 0;
+    time_t        last_exercise_unix_ = 0;
+    time_t        next_exercise_unix_ = 0;
     unsigned long motor_start_ms_ = 0;
 };
 

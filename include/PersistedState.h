@@ -14,9 +14,12 @@ struct PersistedState {
     time_t next_run_unix;
     bool   overflow_latched;
     int    consecutive_skips_wet;
+    // Last anti-stick exercise pulse run time. Optional in fromJson() so
+    // /state.json files written by v1.2.7 (no field) load cleanly with 0.
+    time_t last_exercise_unix;
 
     static PersistedState defaults() {
-        return PersistedState{0, 0, false, 0};
+        return PersistedState{0, 0, false, 0, 0};
     }
 
     static String toJson(const PersistedState& s) {
@@ -25,6 +28,7 @@ struct PersistedState {
         doc["next_run_unix"]         = (int64_t)s.next_run_unix;
         doc["overflow_latched"]      = s.overflow_latched;
         doc["consecutive_skips_wet"] = s.consecutive_skips_wet;
+        doc["last_exercise_unix"]    = (int64_t)s.last_exercise_unix;
         String out;
         serializeJson(doc, out);
         return out;
@@ -41,6 +45,10 @@ struct PersistedState {
         out.next_run_unix         = (time_t)(int64_t)doc["next_run_unix"];
         out.overflow_latched      = doc["overflow_latched"];
         out.consecutive_skips_wet = doc["consecutive_skips_wet"];
+        // Optional field — defaults to 0 for files written by older firmware.
+        out.last_exercise_unix    = doc.containsKey("last_exercise_unix")
+                                    ? (time_t)(int64_t)doc["last_exercise_unix"]
+                                    : (time_t)0;
         return true;
     }
 

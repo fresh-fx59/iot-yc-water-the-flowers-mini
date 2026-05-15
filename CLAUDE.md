@@ -5,8 +5,8 @@ Guidance for Claude Code (claude.ai/code) working in this repo.
 ESP32-S3 single-zone watering controller: 1 motor (pump), 1 capacitive soil probe, 1 rain-drop overflow sensor, DS3231 RTC, daily cron-style schedule, Telegram bot, minimal web UI. Fork-and-strip of the 6-valve `iot-yc-water-the-flowers` mother — see `MOTHER_PROJECT.md` for provenance.
 
 **Stack**: ESP32-S3-N16R8 (YD-ESP32-23 v1.3), LittleFS, ArduinoJson 6.21.0, DS3231 RTC (I2C SDA=14/SCL=3)
-**Version**: 1.2.3 (`config.h:7`)
-**Testing**: 71 native unit tests (desktop, no hardware) in `test/`
+**Version**: 1.2.8 (`config.h:7`)
+**Testing**: 84 native unit tests (desktop, no hardware) in `test/`
 
 ## Build & Deploy
 
@@ -53,7 +53,7 @@ All logic lives in `include/*.h` as inline headers. `src/main.cpp` is the only T
 **Key modules**:
 - `config.h` — pins, timing constants, defaults, file paths, extern declarations
 - `Settings.h` — persisted user config: interval_days, schedule_hour/minute, max_runtime_sec, soil_threshold, calibration_dry/wet. JSON I/O with atomic rename.
-- `PersistedState.h` — persisted runtime state: last_run_unix, next_run_unix, overflow_latched, consecutive_skips_wet
+- `PersistedState.h` — persisted runtime state: last_run_unix, next_run_unix, overflow_latched, consecutive_skips_wet, last_exercise_unix. `last_exercise_unix` is optional in `fromJson` so v1.2.7 `/state.json` files migrate cleanly (default 0).
 - `Scheduler.h` — pure scheduling math: `computeNextRun`, `shouldFireNow` (returns FIRE / SKIP_RECOMPUTE / WAIT)
 - `MoistureSensor.h` — averaged ADC reads, `pctFromCalibration`, `isWet(raw, threshold)`
 - `OverflowSensor.h` — software-debounced (5/7) rain-drop sensor with flash-persistent latch
@@ -74,17 +74,23 @@ All logic lives in `include/*.h` as inline headers. `src/main.cpp` is the only T
 
 ### Watering Flow
 
-Two-state machine: **IDLE ↔ WATERING**.
+Three-state machine: **IDLE ↔ WATERING**, **IDLE ↔ EXERCISING** (v1.2.8+).
 
 Triggers leaving IDLE:
-- `requestManual()` — Telegram `/water` or `POST /api/water`. Skips soil pre-check; rejected if halted, overflow-latched, or already WATERING.
+- `requestManual()` — Telegram `/water` or `POST /api/water`. Skips soil pre-check; rejected if halted, overflow-latched, or not IDLE.
 - `requestScheduled()` — boot first-loop check or per-loop check when `Scheduler::shouldFireNow == FIRE`. v1.2.3+: enters WATERING unconditionally; the soil sensor is no longer a decision input (sensor proved unreliable on the deployed bots, reading stuck-at-zero and collapsing every cycle). Soil is still sampled for monitoring/metrics. `SkippedWet`, `SkippedWetEscalated`, and the `consecutive_skips_wet` counter are kept in the API surface for backward compatibility but are never emitted/incremented.
+- `requestExercise()` (v1.2.8+) — daily anti-stick pulse. No Telegram command, no HTTP endpoint. Triggered from Core 1 `loop()` when wall-clock hits `ANTI_STICK_HOUR_UTC:ANTI_STICK_MINUTE_UTC` (08:00 UTC) and the regular cycle has NOT run within `ANTI_STICK_SKIP_IF_RAN_WITHIN_SEC` (24h). Rejected if halted, overflow-latched, or not IDLE. Does NOT consume a soil sample (decoupled from sensor state).
 
 While WATERING (per Core 1 loop tick):
 - `tick()` v1.2.3+: only exit condition is the runtime cap. `(now - motor_start_ms) > max_runtime_sec` → `CompletedWet` (legacy name; advances `last_run_unix`, motor off). The old wet-soil early-exit branch is gone. `Timeout` is kept in the enum but never emitted — what used to be the pathological-overrun event is now the normal end-of-cycle and uses `CompletedWet`.
 - `watchdogCheck()` is independent of SM: if `(now - motor_start_ms) > max_runtime_sec + GLOBAL_WATCHDOG_MARGIN_MS` (5s) → force motor off and `ESP.restart()`.
-- Overflow latch trip during WATERING → `OverflowTripped` (motor off, latch persisted).
+- Overflow latch trip during WATERING → `OverflowTripped` (motor off, latch persisted, `last_run_unix` NOT advanced).
 - `abort()` (via `/stop`) → `Aborted` (motor off, `last_run_unix` NOT advanced).
+
+While EXERCISING (v1.2.8+):
+- `tick()` exits at `ANTI_STICK_DURATION_MS` (2s) → `ExerciseCompleted` (advances `last_exercise_unix`, motor off). The orchestrator only persists; `next_exercise_unix` is recomputed at fire-time inside `loop()`, not here (single source of truth).
+- `watchdogCheck()` extension: limit is `ANTI_STICK_DURATION_MS + GLOBAL_WATCHDOG_MARGIN_MS` → same `WatchdogTripped` / `ESP.restart()` as WATERING.
+- Overflow trip / `abort()` work identically — both exit via `exitToIdleNoLastRunUpdate`, neither advances `last_exercise_unix`.
 
 `handleEvent()` in `main.cpp` is the single dispatcher: log → queue Telegram → persist state → recompute next_run when appropriate. `Rejected`/`None` are silent.
 
@@ -92,19 +98,21 @@ While WATERING (per Core 1 loop tick):
 
 Single fixed interval in days at a daily HH:MM. `Scheduler::computeNextRun` advances from `max(now, last_run_unix)` by `interval_days` and snaps to `HH:MM`. `SCHEDULE_GRACE_MS = 12h` controls how late after the scheduled slot we still fire (vs. silently recomputing). System TZ is pinned to UTC0 in `setup()`; `/settime` and `/time` use UTC end-to-end.
 
+The anti-stick exercise pulse (v1.2.8+) reuses `computeNextRun` with `interval_days=1` and `hour=ANTI_STICK_HOUR_UTC`. After every fire/skip decision the loop advances `next_exercise_unix` and persists, so the same window never re-evaluates twice. `recently_watered` check uses `LAST_RUN_UNIX_SANITY_FLOOR` to ignore the bogus `last_run_unix=0` case (would otherwise read as "watered ~24h ago" forever).
+
 ### Safety Layers
 
 1. **L1: Overflow Sensor** (`OVERFLOW_SENSOR_DO_PIN = 42`, software-debounced 5/7) → latch on, motor off, persisted to `/state.json`. Survives reboot — Telegram `/reset_overflow` or `POST /api/reset_overflow` to clear.
 2. **L2: Per-Cycle Max Runtime** (`max_runtime_sec`, default 120s, settable 10..600) → `CompletedWet` event (v1.2.3+: this is the normal end of every cycle; advances `last_run_unix`). The pump always runs for exactly `max_runtime_sec`.
 3. **L3: Global Watchdog** (`max_runtime_sec + 5s`) → force motor OFF and `ESP.restart()`. Last-resort against a stuck SM.
 4. **L4: Boot-Time Motor-Off Guarantee** — `setup()` configures `MOTOR_RELAY_PIN` OUTPUT and writes `motorOffLevel()` BEFORE any other code path runs, so a brown-out reboot doesn't briefly assert the pump.
-5. **L5: Halt Mode** — `/halt` blocks all watering (manual + scheduled). NOT persistent across reboots. `/resume` clears.
+5. **L5: Halt Mode** — `/halt` blocks all watering AND the anti-stick exercise pulse (manual + scheduled + exercise). NOT persistent across reboots. `/resume` clears.
 
 ### Program Flow
 
 **`setup()`** (Core 1): Serial → pin TZ=UTC0 → motor pin OUTPUT+OFF → overflow/LED pins → DS3231 init + `setSystemTimeFromRTC` → LittleFS → load Settings (defaults if missing) → load PersistedState → construct static `WateringController` → restore last_run/overflow/skip-count → `recomputeNextRun` → create notification queue → `setWateringControllerRef` + `NetworkManager::setWateringController` → `NetworkManager::connectWiFi` → spawn `networkTask` on Core 0.
 
-**Core 1 `loop()`** (10ms): On first loop: check `Scheduler::shouldFireNow`; FIRE → `requestScheduled`, SKIP_RECOMPUTE → silently catch up. Every loop: overflow read + latch → if not latched: schedule check (when IDLE) OR `tick()` (when WATERING) → `watchdogCheck()`.
+**Core 1 `loop()`** (10ms): On first loop: check `Scheduler::shouldFireNow`; FIRE → `requestScheduled`, SKIP_RECOMPUTE → silently catch up. Every loop: overflow read + latch → if not latched: when IDLE — watering schedule check followed by anti-stick exercise check (each independent FIRE/SKIP_RECOMPUTE); otherwise `tick()` (handles both WATERING and EXERCISING) → `watchdogCheck()`.
 
 **Core 0 `networkTask()`** (100ms): `setupOta` (mounts LittleFS, registers HTTP routes via `registerApiHandlers`, starts httpServer) → `NetworkManager::init` → `MetricsPusher::init` (installs `g_metricsLog`) → `ensureBotCommandsRegistered`. Loop: `loopWiFi` → when connected: send boot banner once → `handleClient` → Telegram long-poll → drain notification queue → `DebugHelper::loop` → `MetricsPusher::loop` → re-register bot commands (idempotent).
 
@@ -177,7 +185,7 @@ All external services run on a single VPS, reused unchanged from the mother. SSH
 **Files**: `data/web/prod/` (`index.html`, `css/`, `js/`). Single-page UI: motor button, soil bar, settings form.
 
 **API** (registered in `registerApiHandlers()`, all return `application/json`):
-- `GET  /api/status` — version, uptime, state, halted, pump, overflow{detected,raw_value,trigger_streak}, soil{raw,pct,threshold,last_read_unix}, schedule{interval_days,time_hhmm,last_run_unix,next_run_unix,consecutive_skips_wet}
+- `GET  /api/status` — version, uptime, state ("IDLE"|"WATERING"|"EXERCISING"), halted, pump, overflow{detected,raw_value,trigger_streak}, soil{raw,pct,threshold,last_read_unix}, schedule{interval_days,time_hhmm,last_run_unix,next_run_unix,consecutive_skips_wet}, exercise{last_unix,next_unix}
 - `POST /api/water` — manual cycle (409 if already_running / overflow_latched / halted)
 - `POST /api/stop` — abort active cycle (409 if no_active_cycle)
 - `POST /api/halt` — block all watering
@@ -248,7 +256,7 @@ Server setup: `tools/nginx-firmware-snippet.conf` is a drop-in `location /v1/fir
 5. ESP-IDF newlib has no `timegm()`. `main.cpp` defines a shim (`mktime` under pinned `TZ=UTC0`). The TZ pin must happen before any other task starts.
 6. `LittleFS.begin(true)` is called in both `setup()` and `setupOta()` — second call is a no-op; the duplicate is intentional so Settings/PersistedState load works in `setup()` before the network task spawns.
 7. Overflow latch is **persistent** across reboots (in `/state.json`). Halt mode is **not**.
-8. `Aborted` does NOT advance `last_run_unix` (the user cancelled; treat as no-op). `CompletedWet` and `OverflowTripped` both occur after the pump has actually run, so they advance `last_run_unix`. `Timeout` is preserved in the enum but is dead code in v1.2.3+ — the runtime cap is now a normal completion, not a pathological overrun.
+8. Only `CompletedWet` advances `last_run_unix` (set inside `tick()` before `exitToIdle`). `Aborted`, `OverflowTripped`, and `WatchdogTripped` all use `exitToIdleNoLastRunUpdate` — they leave `last_run_unix` alone, so the next scheduler tick still considers the cycle "owed". The orchestrator's `handleEvent` only calls `recomputeNextRun()` for `CompletedWet`/`SkippedWet*`. `Timeout` is preserved in the enum but is dead code in v1.2.3+ — the runtime cap is now a normal completion. The exercise pulse mirrors this: `ExerciseCompleted` advances `last_exercise_unix`; abort/overflow during EXERCISING leave it alone (`next_exercise_unix` still advances at fire-time in `loop()`).
 9. `Settings::deriveThreshold` only runs on `/api/calibrate` and `/calibrate_wet|dry`. `/api/settings POST` and `/set_threshold` preserve user-supplied threshold verbatim.
 10. DS3231 is the free-running time source. NTP is used only as a one-shot setter via `/settime` (no-arg → `NtpHelper::syncFromPool("ru.pool.ntp.org")` writes the RTC). Install CR2032 backup battery before first power-on. System TZ pinned to UTC0 in `setup()` — `/settime` and `/time` are UTC.
 11. millis() overflow ~49 days is handled by unsigned subtraction throughout.
