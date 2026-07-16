@@ -116,16 +116,16 @@ The anti-stick exercise pulse (v1.2.8+) reuses `computeNextRun` with `interval_d
 
 **Core 0 `networkTask()`** (100ms): `setupOta` (mounts LittleFS, registers HTTP routes via `registerApiHandlers`, starts httpServer) → `NetworkManager::init` → `MetricsPusher::init` (installs `g_metricsLog`) → `ensureBotCommandsRegistered`. Loop: `loopWiFi` → when connected: send boot banner once → `handleClient` → Telegram long-poll → drain notification queue → `DebugHelper::loop` → `MetricsPusher::loop` → re-register bot commands (idempotent).
 
-## Cloud.ru VPS Infrastructure (45.151.30.146)
+## Cloud.ru VPS Infrastructure (203.0.113.20)
 
-All external services run on a single VPS, reused unchanged from the mother. SSH: `ssh user1@45.151.30.146`
+All external services run on a single VPS, reused unchanged from the mother. SSH: `ssh user1@203.0.113.20`
 
 **Nginx** (:16443, TLS) — single entry point for ESP32. Routes by URL path:
 - `/v1/telegram/*` → localhost:18085 (`telegram_bot_api_proxy.py`)
 - `/v1/metrics/*`, `/v1/logs/*` → localhost:18086 (`esp32_metrics_proxy.py`)
 - `/health` → localhost:18085
 - Config: `/etc/nginx/conf.d/water-the-flowers-proxy.conf`
-- Cert: Let's Encrypt for `water-the-flowers-proxy.aiengineerhelper.com`
+- Cert: Let's Encrypt for `water-the-flowers-proxy.example.com`
 
 **Systemd services** (on host):
 - `telegram-bot-api-proxy.service` — Telegram API forwarder (port 18085)
@@ -134,7 +134,7 @@ All external services run on a single VPS, reused unchanged from the mother. SSH
 
 **Docker stack** (`/home/claude-developer/monitoring/docker-compose.yml`): Prometheus (:9090), Loki (:3100), Grafana (:3000), Tempo (:3200, unused), OTel Collector (:14317/:14318, unused), node_exporter (:9100), cAdvisor (:8080). Prometheus config at `/home/claude-developer/monitoring/prometheus/prometheus.yml`; job `esp32_watering` scrapes `host.docker.internal:18086` every 15s.
 
-**Contabo VPS** (31.220.78.216) — 3x-ui VLESS inbound (:8443) for Telegram API routing. Docker container: `3x-ui-proxy`.
+**Contabo VPS** (203.0.113.10) — 3x-ui VLESS inbound (:8443) for Telegram API routing. Docker container: `3x-ui-proxy`.
 
 ## Telegram
 
@@ -149,10 +149,10 @@ All external services run on a single VPS, reused unchanged from the mother. SSH
 
 **Proxy** (Cloud.ru): `tools/telegram_bot_api_proxy.py`, env: `/etc/default/telegram-bot-api-proxy`. Nginx TLS termination on :16443 → localhost:18085.
 
-**SOCKS5 routing**: Telegram API is ISP-blocked on Cloud.ru. Traffic routes through a VLESS tunnel: Cloud.ru xray client (SOCKS5 on 127.0.0.1:1080) → Contabo (31.220.78.216) xray VLESS inbound (:8443) → api.telegram.org. Env: `SOCKS5_PROXY=127.0.0.1:1080` in `/etc/default/telegram-bot-api-proxy`.
+**SOCKS5 routing**: Telegram API is ISP-blocked on Cloud.ru. Traffic routes through a VLESS tunnel: Cloud.ru xray client (SOCKS5 on 127.0.0.1:1080) → Contabo (203.0.113.10) xray VLESS inbound (:8443) → api.telegram.org. Env: `SOCKS5_PROXY=127.0.0.1:1080` in `/etc/default/telegram-bot-api-proxy`.
 
 **Telegram not working? Checklist**:
-1. SSH to Cloud.ru: `ssh user1@45.151.30.146`
+1. SSH to Cloud.ru: `ssh user1@203.0.113.20`
 2. Check xray client: `sudo systemctl status xray-client` → restart: `sudo systemctl restart xray-client`
 3. Check proxy: `sudo systemctl status telegram-bot-api-proxy` → restart: `sudo systemctl restart telegram-bot-api-proxy`
 4. Test SOCKS5: `curl -s --socks5-hostname 127.0.0.1:1080 https://api.telegram.org/` (should return HTML)
@@ -240,7 +240,7 @@ The device pulls firmware from `https://<proxy>/v1/firmware/` on demand. Trigger
 
 1. Bump `FIRMWARE_VERSION` in `config.h` BEFORE the build.
 2. `pio run -e esp32-s3-devkitc-1` → produces `.pio/build/esp32-s3-devkitc-1/firmware.bin`.
-3. `tools/publish-firmware.sh .pio/build/esp32-s3-devkitc-1/firmware.bin <version> ["notes"]` — computes sha256, scps both .bin and manifest.json to Cloud.ru, atomic-renames manifest. Env: `OTA_SSH_TARGET` (default `user1@45.151.30.146`), `OTA_REMOTE_DIR` (default `/var/www/firmware`).
+3. `tools/publish-firmware.sh .pio/build/esp32-s3-devkitc-1/firmware.bin <version> ["notes"]` — computes sha256, scps both .bin and manifest.json to Cloud.ru, atomic-renames manifest. Env: `OTA_SSH_TARGET` (default `user1@203.0.113.20`), `OTA_REMOTE_DIR` (default `/var/www/firmware`).
 4. From phone: `/check_update`. Device fetches manifest, verifies version > running (or `force`), downloads with streaming SHA-256, calls `Update.end(true)`, reboots.
 
 Auto-rollback uses an NVS-backed trial-state machine, not the IDF `pending_verify` mechanism (which requires an sdkconfig flag that arduino-esp32 doesn't ship). On post-update boot: `setup()` calls `FirmwareUpdater::handleBootTrial()` which decides NewBoot / PendingRollback / RolledBack from the NVS `target_label` vs the running partition's label and the `attempts` counter. Health is confirmed by the first successful `MetricsPusher` push (`MetricsPusher::successfulMetricsPushes >= 1`). If no healthy push within `OTA_HEALTH_DEADLINE_MS` (5 min), `loopHealthCheck()` forces a rollback. Manual rollback via `/rollback` calls `esp_ota_set_boot_partition()` on the other slot.

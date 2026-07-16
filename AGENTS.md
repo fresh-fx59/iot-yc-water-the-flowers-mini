@@ -18,7 +18,7 @@ Project-level rules for any AI agent (Claude Code, Copilot, Gemini CLI, etc.) wo
 
 - Add the test ESP32's MAC to the test-bot row in `DEVICE_TOKENS[]` so `DeviceToken::init()` resolves to the test bot.
 - Watch serial output for `[device-token] MAC <addr> not in DEVICE_TOKENS[] — falling back` and `[device-token] using compile-time macro fallback (...)` — both indicate the device is about to use the production `TELEGRAM_BOT_TOKEN` macro. **Stop and fix the MAC mapping before triggering any test action** (OTA, watering, anything that emits Telegram).
-- Production bots (`@iot_alex_watering_1_bot`, `@iot_alex_watering_2_bot`) are tied to a live chat the user reads daily. Test traffic must not land there.
+- Production bots (`@your_bot`, `@your_bot_2`) are tied to a live chat the user reads daily. Test traffic must not land there.
 
 ### 3. OTA hardware testing rig
 

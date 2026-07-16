@@ -41,7 +41,7 @@ static const size_t DEVICE_TOKEN_COUNT =
 #define TELEGRAM_BOT_TOKEN_FALLBACK ""
 
 // TELEGRAM_CHAT_ID stays as-is — same operator account.
-#define TELEGRAM_CHAT_ID "314102923"
+#define TELEGRAM_CHAT_ID "123456789"
 ```
 
 At boot, the firmware resolves its own MAC to a token once and caches it:

@@ -1,6 +1,6 @@
 # Mini watering bot - user guide
 
-This is the field manual for `@iot_alex_watering_1_bot`, the Telegram bot
+This is the field manual for `@your_bot`, the Telegram bot
 that controls the single-zone watering device. Keep this open on your phone
 while you're away from the device.
 
@@ -11,8 +11,8 @@ wrong. Commands are case-sensitive on the slash and lowercase.
 
 ## 1. Quick start
 
-- Bot username: `@iot_alex_watering_1_bot`
-- Authorized chat: `314102923` (only this chat receives notifications and is
+- Bot username: `@your_bot`
+- Authorized chat: `<your-telegram-chat-id>` (only this chat receives notifications and is
   able to control the device).
 - The bot controls one motor (12V pump on a relay), reads one capacitive
   soil probe, and is interlocked by one rain-drop overflow sensor.
@@ -109,7 +109,7 @@ Run through this list in order. Stop at the first thing that fixes it.
    firmware does not buffer commands.
 3. **Check the Cloud.ru proxy stack** (per `CLAUDE.md`):
    ```
-   ssh user1@45.151.30.146
+   ssh user1@203.0.113.20
    sudo systemctl status xray-client
    sudo systemctl status telegram-bot-api-proxy
    ```
@@ -129,7 +129,7 @@ Run through this list in order. Stop at the first thing that fixes it.
      -H "Authorization: Bearer <TOKEN>"
    ```
    Should return `{"ok":true, ...}`.
-6. **If Contabo xray is down** (31.220.78.216):
+6. **If Contabo xray is down** (203.0.113.10):
    `docker restart 3x-ui-proxy` on that host.
 
 The ESP32 firmware does NOT need to be touched - it always talks to the

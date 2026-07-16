@@ -338,7 +338,7 @@ Expected: most mother constants relate to valves/learning/plant-lamp and are int
 
 ```cpp
 // !!! gitignored — DO NOT COMMIT !!!
-// Replace TELEGRAM_BOT_TOKEN with the @iot_alex_watering_1_bot token before flashing.
+// Replace TELEGRAM_BOT_TOKEN with the @your_bot token before flashing.
 
 #define SSID              ""   // <-- set to home WiFi SSID before flashing
 #define SSID_PASSWORD     ""   // <-- set to home WiFi password before flashing
@@ -347,10 +347,10 @@ Expected: most mother constants relate to valves/learning/plant-lamp and are int
 #define OTA_PASSWORD      ""   // <-- set a strong password before flashing
 
 #define TELEGRAM_BOT_TOKEN     ""               // <-- paste the new bot token here
-#define TELEGRAM_CHAT_ID       "314102923"      // user's DM chat_id (same person, both bots)
+#define TELEGRAM_CHAT_ID       "123456789"      // user's DM chat_id (same person, both bots)
 
-#define TELEGRAM_PROXY_BASE_URL   "https://water-the-flowers-proxy.aiengineerhelper.com:16443"
-#define TELEGRAM_PROXY_AUTH_TOKEN "774b44668b94a589c3792e6069f0df1fe75d1c927d4332075b7e58bedf2f4611"
+#define TELEGRAM_PROXY_BASE_URL   "https://water-the-flowers-proxy.example.com:16443"
+#define TELEGRAM_PROXY_AUTH_TOKEN "<your-proxy-auth-token>"
 ```
 
 The fields kept verbatim from the mother's `secret.h` are the proxy URL and auth token (the proxy doesn't care which bot token routes through it). The `OTA_USER` is taken from the mother (`admin`/whatever the user prefers — defaults to `admin` for the mini). The user will paste real values locally; `secret.h` is gitignored and stays uncommitted.
@@ -2768,7 +2768,7 @@ git push origin main
 
 - [ ] **Step 1:** Write the guide following the structure from spec section "Bot user guide". Sections:
 
-1. **Quick start** — bot username (`@iot_alex_watering_1_bot`), what each alert means at a glance.
+1. **Quick start** — bot username (`@your_bot`), what each alert means at a glance.
 2. **Command reference** — full table of every command from Phase 7's dispatcher, with example replies.
 3. **Alert glossary** — every formatter from `TelegramNotifier.h`: cause and recommended response.
 4. **Recovery procedures** — silent device, latched overflow, OTA failure → USB reflash.
@@ -2869,7 +2869,7 @@ Expected: SUCCESS, no warnings about deprecated symbols. Note flash usage (shoul
 
 ### Task 12.2: Hardware bring-up
 
-- [ ] **Step 1:** Update `include/secret.h` locally with the real `@iot_alex_watering_1_bot` token + WiFi credentials + OTA password. Verify `git status` still does NOT list `secret.h`.
+- [ ] **Step 1:** Update `include/secret.h` locally with the real `@your_bot` token + WiFi credentials + OTA password. Verify `git status` still does NOT list `secret.h`.
 
 - [ ] **Step 2:** Confirm GPIO pin assignments in `include/config.h` against the YD-ESP32-23 v1.3 silkscreen. Update `MOTOR_RELAY_PIN`, `SOIL_SENSOR_AOUT_PIN`, `OVERFLOW_SENSOR_DO_PIN` if needed. AOUT must be GPIO 1–10. Set `MOTOR_RELAY_ACTIVE_HIGH` to match the relay module's polarity (most cheap relays are active-LOW; verify).
 
@@ -2883,7 +2883,7 @@ pio run -t upload -e esp32-s3-devkitc-1
 pio device monitor -b 115200 --raw
 ```
 
-Expected serial log: `boot OK, RTC OK, LittleFS OK, WiFi OK, settings: wrote defaults` then `[mini] setup complete`. Web UI reachable at the printed IP. Telegram boot banner arrives in `@iot_alex_watering_1_bot` DM.
+Expected serial log: `boot OK, RTC OK, LittleFS OK, WiFi OK, settings: wrote defaults` then `[mini] setup complete`. Web UI reachable at the printed IP. Telegram boot banner arrives in `@your_bot` DM.
 
 ### Task 12.3: Functional validation per spec
 

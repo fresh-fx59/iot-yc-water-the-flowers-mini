@@ -60,7 +60,7 @@ struct DeviceTokenEntry {
 };
 
 static const DeviceTokenEntry DEVICE_TOKENS[] = {
-    { "94:A9:90:D2:00:8C", "8631563179:AAE711...", "watering bot 2 palm" },
+    { "94:A9:90:D2:00:8C", "123456789:AA-dummy...", "watering bot 2 palm" },
     // { "??:??:??:??:??:??", "8783982519:AAG8sK...", "watering bot 1" },
 };
 static const size_t DEVICE_TOKEN_COUNT = sizeof(DEVICE_TOKENS)/sizeof(DEVICE_TOKENS[0]);
@@ -72,8 +72,8 @@ chat_id stays as the existing macro — it's shared.
 
 ```json
 {
-  "bot_token": "8631563179:AAE711...",
-  "chat_id": "314102923",
+  "bot_token": "123456789:AA-dummy...",
+  "chat_id": "123456789",
   "set_by": "bootstrap" | "api" | "telegram",
   "set_unix": 1778473213
 }
@@ -95,8 +95,8 @@ Three top-level functions get an `isConfigured()` short-circuit (return early if
 ```
 GET  /api/device_config        → {"configured": true,
                                   "label": "watering bot 2 palm",
-                                  "bot_token_preview": "********...8c-iLbJU",
-                                  "chat_id": "314102923",
+                                  "bot_token_preview": "********...xxxxxxxx",
+                                  "chat_id": "123456789",
                                   "set_by": "bootstrap",
                                   "set_unix": 1778473213}
 POST /api/device_config        → body: {"bot_token": "...", "chat_id": "..."}
