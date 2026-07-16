@@ -25,7 +25,7 @@ void reset_caches() {
 // Behavior: overwrite() rejects tokens shorter than 30 chars.
 void test_overwrite_rejects_short_token(void) {
     reset_caches();
-    bool ok = DeviceToken::overwrite("short:abc", "314102923", "api");
+    bool ok = DeviceToken::overwrite("short:abc", "123456789", "api");
     TEST_ASSERT_FALSE_MESSAGE(ok, "tokens <30 chars must be rejected");
 }
 
@@ -33,14 +33,14 @@ void test_overwrite_rejects_short_token(void) {
 // is "<numeric_id>:<base64ish>").
 void test_overwrite_rejects_no_colon(void) {
     reset_caches();
-    bool ok = DeviceToken::overwrite("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "314102923", "api");
+    bool ok = DeviceToken::overwrite("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "123456789", "api");
     TEST_ASSERT_FALSE_MESSAGE(ok, "tokens without ':' must be rejected");
 }
 
 // Behavior: overwrite() rejects non-numeric chat_id (with optional leading '-').
 void test_overwrite_rejects_nonnumeric_chat_id(void) {
     reset_caches();
-    String good_token = "8631563179:AAE711NjZko5Nla2XINn3fxq45QIsQytz48";
+    String good_token = "123456789:AA-dummy-token-for-tests-only-000000000000";
     bool ok = DeviceToken::overwrite(good_token, "abc123", "api");
     TEST_ASSERT_FALSE_MESSAGE(ok, "chat_id with letters must be rejected");
 }
@@ -48,7 +48,7 @@ void test_overwrite_rejects_nonnumeric_chat_id(void) {
 // Behavior: overwrite() accepts negative chat_id (Telegram groups).
 void test_overwrite_accepts_negative_chat_id(void) {
     reset_caches();
-    String good_token = "8631563179:AAE711NjZko5Nla2XINn3fxq45QIsQytz48";
+    String good_token = "123456789:AA-dummy-token-for-tests-only-000000000000";
     bool ok = DeviceToken::overwrite(good_token, "-1001234567890", "api");
     TEST_ASSERT_TRUE_MESSAGE(ok, "negative chat_id (group) must be accepted");
 }
@@ -58,10 +58,10 @@ void test_overwrite_accepts_negative_chat_id(void) {
 // even before the post-overwrite reboot).
 void test_overwrite_updates_cache(void) {
     reset_caches();
-    String good_token = "8631563179:AAE711NjZko5Nla2XINn3fxq45QIsQytz48";
-    DeviceToken::overwrite(good_token, "314102923", "telegram");
+    String good_token = "123456789:AA-dummy-token-for-tests-only-000000000000";
+    DeviceToken::overwrite(good_token, "123456789", "telegram");
     TEST_ASSERT_EQUAL_STRING(good_token.c_str(), DeviceToken::token());
-    TEST_ASSERT_EQUAL_STRING("314102923",        DeviceToken::chatId());
+    TEST_ASSERT_EQUAL_STRING("123456789",        DeviceToken::chatId());
     TEST_ASSERT_EQUAL_STRING("telegram",         DeviceToken::setBy());
 }
 
@@ -69,10 +69,10 @@ void test_overwrite_updates_cache(void) {
 void test_isConfigured_requires_both_fields(void) {
     reset_caches();
     TEST_ASSERT_FALSE(DeviceToken::isConfigured());
-    DeviceToken::cachedToken() = "8631563179:AAE711NjZko5Nla2XINn3fxq45QIsQytz48";
+    DeviceToken::cachedToken() = "123456789:AA-dummy-token-for-tests-only-000000000000";
     TEST_ASSERT_FALSE_MESSAGE(DeviceToken::isConfigured(),
         "token set but chat_id empty — must report not configured");
-    DeviceToken::cachedChatId() = "314102923";
+    DeviceToken::cachedChatId() = "123456789";
     TEST_ASSERT_TRUE(DeviceToken::isConfigured());
 }
 
@@ -81,11 +81,11 @@ void test_isConfigured_requires_both_fields(void) {
 // full secret.
 void test_tokenPreview_masks_token(void) {
     reset_caches();
-    DeviceToken::cachedToken() = "8631563179:AAE711NjZko5Nla2XINn3fxq45QIsQytz48";
+    DeviceToken::cachedToken() = "123456789:AA-dummy-token-for-tests-only-000000000000";
     String preview = DeviceToken::tokenPreview();
-    TEST_ASSERT_TRUE_MESSAGE(preview.endsWith("ytz48"),
-        "preview must end with the last 5 chars of the real token");
-    TEST_ASSERT_EQUAL_INT_MESSAGE(-1, preview.indexOf("8631563179"),
+    TEST_ASSERT_TRUE_MESSAGE(preview.endsWith("00000"),
+        "preview must end with the last 5 chars of the token");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(-1, preview.indexOf("123456789"),
         "preview must NOT contain the leading bot id");
     TEST_ASSERT_TRUE_MESSAGE(preview.startsWith("********"),
         "preview must start with the masking prefix");

@@ -62,14 +62,14 @@ Core 1 watering loop). `data/web/` holds the single-page UI.
 
 ## Telegram bot
 
-- Username: `@iot_alex_watering_1_bot`
-- Authorized chat: `314102923`
+- Username: `@your_bot`
+- Authorized chat: `<your-telegram-chat-id>`
 - Commands: see `docs/bot-guide.md`. There are 20 commands across
   Control, Settings, Time, and Diagnostics groups.
 
 ## Cloud-side dependencies
 
-The mini reuses the mother's Cloud.ru VPS stack (45.151.30.146) for
+The mini reuses the mother's Cloud.ru VPS stack (203.0.113.20) for
 both Telegram routing and Prometheus / Loki collection. See `CLAUDE.md`
 sections "Cloud.ru VPS Infrastructure", "Telegram", and "Monitoring"
 for the operational runbook. The Telegram proxy works as-is. The

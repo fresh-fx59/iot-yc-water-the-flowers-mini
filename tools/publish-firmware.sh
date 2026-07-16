@@ -10,7 +10,7 @@
 # re-publishing an older manifest.
 #
 # Configure once via environment variables (or edit the defaults below):
-#   OTA_SSH_TARGET   e.g.  user1@45.151.30.146     (must have passwordless sudo)
+#   OTA_SSH_TARGET   e.g.  user1@203.0.113.20     (must have passwordless sudo)
 #   OTA_REMOTE_DIR   e.g.  /var/www/firmware
 #
 # Example:
@@ -25,7 +25,7 @@ usage() {
     cat <<USAGE
 Usage: $0 <firmware.bin> <version> [notes]
 Env:
-  OTA_SSH_TARGET (default: user1@45.151.30.146)
+  OTA_SSH_TARGET (default: user1@203.0.113.20)
   OTA_REMOTE_DIR (default: /var/www/firmware)
 USAGE
     exit 1
@@ -37,7 +37,7 @@ BIN_PATH="$1"
 VERSION="$2"
 NOTES="${3:-}"
 
-OTA_SSH_TARGET="${OTA_SSH_TARGET:-user1@45.151.30.146}"
+OTA_SSH_TARGET="${OTA_SSH_TARGET:-user1@203.0.113.20}"
 OTA_REMOTE_DIR="${OTA_REMOTE_DIR:-/var/www/firmware}"
 
 [[ -f "$BIN_PATH" ]] || { echo "error: $BIN_PATH not found" >&2; exit 1; }
