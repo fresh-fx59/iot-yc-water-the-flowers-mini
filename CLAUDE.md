@@ -10,7 +10,7 @@ ESP32-S3 single-zone watering controller: 1 motor (pump), 1 capacitive soil prob
 
 ## Build & Deploy
 
-**Environments**: `esp32-s3-devkitc-1` (firmware, `src/main.cpp`) | `native` (unit tests). No separate test-firmware env.
+**Environments**: `esp32-s3-devkitc-1` (firmware, `src/main.cpp`) | `esp32-s3-ota-test` (same firmware, `METRICS_PROXY_BASE_URL` pointed at the local OTA mock server; see AGENTS.md rule 3) | `native` (unit tests, `test/test_unit`) | `native-sim` (esp32-pio-emulator behavioral tests, `test/sim`). No separate test-firmware env.
 
 ```bash
 # Tests (run before any logic changes)
@@ -270,7 +270,7 @@ Server setup: `tools/nginx-firmware-snippet.conf` is a drop-in `location /v1/fir
 
 ## Testing & Debug
 
-**Native tests** (`pio test -e native`): 42 tests across `test_moisture`, `test_overflow`, `test_persisted_state`, `test_scheduler`, `test_settings`, `test_watering_controller` (+ `test_native_all` aggregator). Cover state transitions, abort/overflow/timeout/watchdog/halt, skip-wet escalation, scheduler edge cases, JSON round-trips, atomic save.
+**Native tests** (`pio test -e native`): 84 tests in `test/test_unit/` across `test_moisture`, `test_overflow`, `test_persisted_state`, `test_scheduler`, `test_settings`, `test_watering_controller`, `test_firmware_updater`, `test_device_token` (+ `test_native_all` aggregator). Behavioral simulator tests live in `test/sim/` (`pio test -e native-sim`). Cover state transitions, abort/overflow/timeout/watchdog/halt, skip-wet escalation, scheduler edge cases, JSON round-trips, atomic save.
 
 **Serial monitor**: 115200, `--raw` flag for clean output. Boot banner: `[mini] vX.Y.Z boot`. Telegram boot banner is queued on first WiFi-up.
 
